@@ -125,7 +125,7 @@ $("title").textContent =
   C.signal === "MANTENER" ? `Largo en CL desde el ${fd(C.entry.date)}: ${sg(C.pnl)} % con la curva en backwardation` :
   (C.signal === "OBJETIVO" || C.signal === "STOP" || C.signal === "CONTANGO") ? `Operación en CL cerrada por ${lastT.reason}: ${sg(lastT.ret)} % a ${n(lastT.exit_px)} $` :
   `Sin posición en CL: ${C.why}`;
-$("lede").textContent = `Regla: comprar WTI cuando la curva está en backwardation (el contrato cercano más caro que el de 3 meses después), y venderlo al ganar ${R.tp} %, al perder ${R.sl} % o cuando la curva pasa a contango. Al tocar +${R.be_trigger} % el stop sube a +${R.be_stop} %. Precios en WTI. Datos al cierre del ${fd(C.date)}. Señales informativas: el sistema no ejecuta operaciones ni es una recomendación de inversión.`;
+$("lede").textContent = `Regla: comprar WTI cuando la curva está en backwardation (el contrato cercano más caro que el de 3 meses después), el precio está más alto que hace 3 meses y el MACD está por encima de su señal; venderlo al ganar ${R.tp} %, al perder ${R.sl} % o cuando la curva pasa a contango. Al tocar +${R.be_trigger} % el stop sube a +${R.be_stop} %. Precios en WTI. Datos al cierre del ${fd(C.date)}. Señales informativas: el sistema no ejecuta operaciones ni es una recomendación de inversión.`;
 const K = [
   ["WTI", n(c1.px) + " $", `futuro cercano ${c1.label || ""} · ${fd(C.date)}`],
   ["Carry anualizado", sg(C.carry, 1) + " %", C.carry > 0 ? "backwardation: condición de compra" : "contango: sin condición", true],
@@ -148,7 +148,7 @@ if (C.in_trade) {
   <p class="note">Los niveles se aplican sobre el resultado acumulado con roll; si se cambia de contrato, los precios de referencia en $ pueden desviarse ligeramente.</p>`;
 } else {
   $("tradeTitle").textContent = "Sin operación abierta";
-  $("trade").innerHTML = `<dl class="facts"><dt>Motivo</dt><dd>${esc(C.why)}</dd><dt>Carry actual</dt><dd>${esc(sg(C.carry, 1))} %</dd><dt>Sesiones de espera</dt><dd>${esc(C.cooldown)}</dd>
+  $("trade").innerHTML = `<dl class="facts"><dt>Motivo</dt><dd>${esc(C.why)}</dd><dt>Carry actual</dt><dd>${esc(sg(C.carry, 1))} %</dd><dt>Sesiones de espera</dt><dd>${esc(C.cooldown)}</dd>${C.filter ? `<dt>WTI vs hace 3 meses</dt><dd class="${C.filter.mom3 > 0 ? "pos" : "neg"}">${esc(sg(C.filter.mom3))} %</dd><dt>MACD sobre su señal</dt><dd>${C.filter.macd_up ? "sí" : "no"}</dd>` : ""}
   ${lastT ? `<dt>Última salida</dt><dd>${esc(fd(lastT.exit))} · ${esc(lastT.reason)} · <span class="${cls(lastT.ret)}">${esc(sg(lastT.ret))} %</span></dd>` : ""}</dl>`;
 }
 $("curveLede").textContent = `${C.carry > 0 ? "Backwardation" : "Contango"}: ${c1.label} a ${n(c1.px)} $ y ${c4.label} a ${n(c4.px)} $. La regla compara el 1.º y el 4.º contrato.`;
@@ -170,8 +170,9 @@ $("btTrades").innerHTML = `<thead><tr><th>Entrada</th><th>Salida</th><th>Resulta
 
 $("rules").innerHTML = [
   `Condición de compra: carry = ln(C1/C4) × 4 > 0 al cierre anterior, es decir, curva en backwardation.`,
+  `Filtro de momento: solo se compra si el WTI está más alto que hace 3 meses y el MACD(12,26) está por encima de su señal(9); evita comprar en una caída de fondo. Elegido entre 27 filtros con datos de 1987–2005 (Sharpe 0,46) y medido en 2006–2024 (0,73).`,
   `Entrada al cierre. Salida cuando el precio toca +${R.tp} % (orden límite) o −${R.sl} % (orden stop) desde la entrada, o al cierre del día en que la curva pasa a contango.`,
-  `Niveles elegidos en una rejilla de 70 combinaciones; con datos de 1986–2005 esta combinación daba Sharpe 0,59 y en 2006–2024 dio 0,63. Que fuera de las mejores después de 2005 se supo mirando el resultado: hay que esperar algo menos en el futuro.`,
+  `Niveles revisados con el filtro en 108 combinaciones y con el máximo y mínimo de cada día (2000–2024): el objetivo +15 % con stop −7,5 % es la zona más estable (Sharpe 0,64 con máximos y mínimos). Stops de 1–3 % no funcionan: el ruido diario del petróleo los toca casi siempre. Esperar un Sharpe de 0,4–0,6 en el futuro, no el 0,73 del backtest.`,
   `En vivo se usan el máximo y el mínimo del día; si un mismo día toca ambos niveles se asume el stop. El backtest solo dispone de cierres: cuenta el nivel como tocado cuando el cierre lo cruza.`,
   `Tras cada salida se esperan ${R.cooldown} sesiones antes de volver a entrar.`,
   `Un hueco de precio en la apertura puede ejecutar el stop peor que −${R.sl} %; el resultado registrado asume la ejecución en el nivel.`,
@@ -234,7 +235,7 @@ function chart(svg, tip, cfg) {
     M.push({t: parse(t.exit), px: t.exit_px, kind: KIND(t.reason), src: "backtest", tr: t});
   }
   const RC = D.recon || {trades: []};
-  if (B.open_at_end && !RC.trades.length) M.push({t: parse(B.open_at_end.entry), px: B.open_at_end.entry_px, kind: "buy", src: "backtest", tr: {entry: B.open_at_end.entry, open: true}});
+  if (B.open_at_end) M.push({t: parse(B.open_at_end.entry), px: B.open_at_end.entry_px, kind: "buy", src: "backtest", tr: {entry: B.open_at_end.entry, open: true}});
   for (const t of RC.trades) {
     if (t.entry !== B.open_at_end?.entry) M.push({t: parse(t.entry), px: t.entry_px, kind: "buy", src: "backtest", tr: t});
     M.push({t: parse(t.exit), px: t.exit_px, kind: KIND(t.reason), src: "backtest", tr: t});

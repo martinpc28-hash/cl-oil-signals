@@ -21,7 +21,7 @@ import yfinance as yf
 BASE = Path(__file__).parent
 sys.path.insert(0, str(BASE / "gcp" / "job"))
 import main as live  # noqa: E402  (calendario de vencimientos CME)
-from research_curve import TP, SL, BE_TRIGGER, BE_STOP  # noqa: E402
+from research_curve import TP, SL, BE_TRIGGER, BE_STOP, momentum_filter  # noqa: E402
 
 COOLDOWN, COST = 21, 0.0005
 CODES = "FGHJKMNQUVXZ"
@@ -75,7 +75,11 @@ def main():
     n_spot = int(r_spot.notna().sum())
     wti = spot.reindex(dates).fillna(f)  # precio WTI spot (CL=F solo donde la EIA aún no publicó)
 
-    ok = (carry.shift(1) > 0).fillna(False).values
+    oks = carry.shift(1) > 0
+    oks.iloc[0] = bool(carry.iloc[0] > 0)  # primer día: sin dato previo, se usa el del propio día
+    ok = oks.fillna(False).values
+    hist = pd.concat([pd.Series(bt["price"]["y"], index=pd.to_datetime(bt["price"]["x"])), wti])
+    flt = momentum_filter(hist).shift(1).reindex(dates).fillna(False).values  # momento 3m + MACD del día anterior
     idx = np.exp(r.cumsum()).values
     trades, in_t, wait, e_idx, e_date, e_px, armed = [], False, 0, None, None, None, False
     open0 = bt.get("open_at_end")
@@ -83,6 +87,7 @@ def main():
         eq = pd.Series(bt["equity"]["s"], index=pd.to_datetime(bt["equity"]["x"]))
         acc = float(eq.iloc[-1] / eq[eq.index <= pd.Timestamp(open0["entry"])].iloc[-1])
         in_t, e_idx, e_date, e_px = True, 1.0 / acc, open0["entry"], open0["entry_px"]
+        armed = acc - 1 >= BE_TRIGGER
     for i, d in enumerate(dates):
         cur = idx[i]
         if in_t:
@@ -101,7 +106,7 @@ def main():
                 armed = True
             continue
         wait = max(wait - 1, 0)
-        if ok[i] and wait == 0:
+        if ok[i] and flt[i] and wait == 0:
             in_t, e_idx, e_date, e_px, armed = True, cur, d.strftime("%Y-%m-%d"), round(float(wti[d]), 2), False
     last = dates[-1]
     open_end = ({"entry": e_date, "entry_px": e_px, "ret_now": round(float(idx[-1] / e_idx - 1) * 100, 2)}

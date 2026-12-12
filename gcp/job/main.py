@@ -1,8 +1,8 @@
-"""Job diario de señales CL (WTI): carry solo largo con objetivo +15 %, stop −7,5 % y salida en contango.
+"""Job diario de señales CL (WTI): carry + momento 3 meses + MACD, objetivo +15 %, stop −7,5 % (+1,5 % tras +10 %) y salida en contango.
 
 Regla (igual que simulate_fixed en research_curve.py):
   - Condición: carry > 0 el día anterior (backwardation: ln(C1/C4)*4 > 0).
-  - Entrada al cierre si la condición se cumple y no hay espera pendiente.
+  - Entrada al cierre si la condición se cumple, el WTI está más alto que hace 3 meses, el MACD está por encima de su señal (ambos del día anterior) y no hay espera pendiente.
   - Salida al tocar +15 % (objetivo, orden límite) o −7,5 % (stop), con el máximo y el mínimo del día;
     o al cierre del día en que la curva pasa a contango.
   - Tras una salida por objetivo o stop: 21 sesiones de espera antes de volver a entrar.
@@ -33,6 +33,13 @@ LOCAL = os.environ.get("LOCAL_DIR")  # para pruebas sin GCS
 HERE = Path(__file__).parent
 TP, SL, COOLDOWN = 0.15, 0.075, 21  # objetivo +15 %, stop −7,5 %, espera tras objetivo/stop
 BE_TRIGGER, BE_STOP = 0.10, 0.015    # al tocar +10 % el stop sube a +1,5 %
+
+
+def momentum_filter(px: pd.Series) -> pd.Series:
+    """Filtro de compra (igual que research_curve.momentum_filter): WTI más alto que hace 63 sesiones
+    y MACD(12,26) por encima de su señal(9)."""
+    macd = px.ewm(span=12, adjust=False).mean() - px.ewm(span=26, adjust=False).mean()
+    return (px / px.shift(63) > 1) & (macd > macd.ewm(span=9, adjust=False).mean())
 CODES = "FGHJKMNQUVXZ"
 UA = {"User-Agent": "Mozilla/5.0 (oil-signals research job)"}
 
@@ -207,7 +214,8 @@ def step(st: dict, d: pd.Timestamp, px: dict[str, pd.DataFrame]) -> list[dict]:
             events.append({"type": "SALIDA", **tr})
     else:
         st["cooldown"] = max(st["cooldown"] - 1, 0)
-        if ok and st["cooldown"] == 0 and st["last_date"] is not None:
+        flt = bool(px["filter_prev"].get(d, False)) if "filter_prev" in px else False  # momento 3m + MACD de ayer
+        if ok and flt and st["cooldown"] == 0 and st["last_date"] is not None:
             st["in_trade"] = True
             st["entry"] = {"date": ds, "index": st["index"], "px": round(float(p1), 2), "contract": cons[0]["label"]}
             events.append({"type": "ENTRADA", "date": ds, "px": round(float(p1), 2), "carry": round(carry * 100, 2),
@@ -235,6 +243,18 @@ def main():
     start = (pd.Timestamp(st["last_date"]) - pd.Timedelta(days=10)) if st["last_date"] else today - pd.Timedelta(days=15)
     tickers = sorted({c["ticker"] for d in pd.bdate_range(start, today, freq=BDAY) for c in contracts_from(d)})
     px = download(tickers, start.strftime("%Y-%m-%d"))
+    # Filtro de momento sobre el WTI cercano (CL=F); se necesita ~1 año de historia
+    try:
+        wti = download(["CL=F"], (start - pd.Timedelta(days=400)).strftime("%Y-%m-%d"))["Close"]["CL=F"].dropna()
+        wti = wti[wti > 0]
+        filt = momentum_filter(wti)
+        px["filter_prev"] = filt.shift(1).fillna(False).to_dict()
+        st["filter_now"] = {"ok": bool(filt.iloc[-1]), "mom3": round(float((wti.iloc[-1] / wti.iloc[-64] - 1) * 100), 2),
+                            "macd_up": bool((lambda m: m.iloc[-1] > m.ewm(span=9, adjust=False).mean().iloc[-1])(
+                                wti.ewm(span=12, adjust=False).mean() - wti.ewm(span=26, adjust=False).mean())),
+                            "date": wti.index[-1].strftime("%Y-%m-%d")}
+    except Exception as e:  # noqa: BLE001
+        log("SOURCE_ERROR", "ERROR", source="yahoo_cl_filter", error=str(e))
     closes = px["Close"]
     sessions = [d for d in closes.dropna(how="all").index if d <= today]
     if st["last_date"]:
@@ -262,7 +282,7 @@ def main():
 
     # Estado actual para el dashboard
     cur = {"date": st["last_date"], "carry": st.get("last_carry"), "curve": st.get("curve", []),
-           "in_trade": st["in_trade"], "cooldown": st["cooldown"], "started": st["started"]}
+           "in_trade": st["in_trade"], "cooldown": st["cooldown"], "started": st["started"], "filter": st.get("filter_now")}
     if st["in_trade"]:
         e = st["entry"]
         cur.update({"signal": "COMPRA" if e["date"] == st["last_date"] else "MANTENER",
@@ -274,7 +294,9 @@ def main():
         cur["signal"] = ({"objetivo": "OBJETIVO", "stop": "STOP", "contango": "CONTANGO"}[st["trades"][-1]["reason"]]
                          if just_exit else "FUERA")
         cur["why"] = ("espera tras objetivo/stop" if st["cooldown"] > 0 else
-                      "curva en contango (carry ≤ 0)" if not st.get("prev_ok") else "pendiente de entrada")
+                      "curva en contango (carry ≤ 0)" if not st.get("prev_ok") else
+                      "sin confirmación de momento (3 meses o MACD)" if not (st.get("filter_now") or {}).get("ok") else
+                      "pendiente de entrada")
     # Precio continuo CL=F desde el final de los datos de la EIA, para enlazar el gráfico con el periodo en vivo
     live_price = {"x": [], "y": []}
     try:
@@ -291,7 +313,7 @@ def main():
                "backtest": json.loads((HERE / "backtest.json").read_text(encoding="utf-8")),
                "recon": (json.loads((HERE / "recon.json").read_text(encoding="utf-8"))
                          if (HERE / "recon.json").exists() else {"trades": []}),
-               "rule": {"tp": TP * 100, "sl": SL * 100, "be_trigger": BE_TRIGGER * 100, "be_stop": BE_STOP * 100, "cooldown": COOLDOWN}}
+               "rule": {"filter": "momento 3 meses > 0 y MACD > señal", "tp": TP * 100, "sl": SL * 100, "be_trigger": BE_TRIGGER * 100, "be_stop": BE_STOP * 100, "cooldown": COOLDOWN}}
 
     blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str).replace("</", "<\\/")
     html = (HERE / "template.html").read_text(encoding="utf-8").replace("/*DATA*/null", blob)

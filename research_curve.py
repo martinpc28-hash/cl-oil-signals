@@ -114,8 +114,14 @@ TP, SL = 0.15, 0.075  # regla elegida por el usuario (rejilla de research_tpsl.p
 BE_TRIGGER, BE_STOP = 0.10, 0.015  # al llegar a +10 % el stop sube a +1,5 % (decisión del usuario)
 
 
+def momentum_filter(px: pd.Series) -> pd.Series:
+    """Filtro de compra: WTI más alto que hace 3 meses (63 sesiones) y MACD(12,26) por encima de su señal(9)."""
+    macd = px.ewm(span=12, adjust=False).mean() - px.ewm(span=26, adjust=False).mean()
+    return (px / px.shift(63) > 1) & (macd > macd.ewm(span=9, adjust=False).mean())
+
+
 def simulate_fixed(idx: pd.Series, entry_ok: pd.Series, tp=TP, sl=SL, cooldown=21, exit_on_signal=True,
-                   be_trigger=BE_TRIGGER, be_stop=BE_STOP):
+                   be_trigger=BE_TRIGGER, be_stop=BE_STOP, entry_filter=None):
     """Solo largo. Salida en +tp (objetivo, orden límite), −sl (stop) o, si exit_on_signal, al cierre
     del día en que la curva pasa a contango.
 
@@ -125,6 +131,8 @@ def simulate_fixed(idx: pd.Series, entry_ok: pd.Series, tp=TP, sl=SL, cooldown=2
     Devuelve retornos diarios (log) de la estrategia, la lista de operaciones y la operación abierta al final.
     """
     ok = entry_ok.shift(1).fillna(False).astype(bool).values
+    flt = (entry_filter.reindex(idx.index).shift(1).fillna(False).astype(bool).values  # filtro de momento del día anterior
+           if entry_filter is not None else np.ones(len(idx), bool))
     px, dates = idx.values, idx.index
     daily = np.zeros(len(px))
     trades, in_t, e_px, e_i, wait, armed = [], False, 0.0, 0, 0, False
@@ -149,7 +157,7 @@ def simulate_fixed(idx: pd.Series, entry_ok: pd.Series, tp=TP, sl=SL, cooldown=2
             daily[i] = np.log(px[i] / px[i - 1])
         else:
             wait = max(wait - 1, 0)
-            if ok[i] and wait == 0:
+            if ok[i] and flt[i] and wait == 0:
                 in_t, e_px, e_i, armed = True, px[i], i, False
                 daily[i] -= COST
     open_trade = {"entry": dates[e_i], "ret_now": px[-1] / e_px - 1} if in_t else None
@@ -265,7 +273,7 @@ def main():
     spot = spot[spot > 0].reindex(ix.index).ffill().dropna()
     ix, ok = spot, ok.reindex(spot.index)
     r_w = np.log(spot / spot.shift(1)).fillna(0)
-    daily, tr, open_tr = simulate_fixed(ix, ok)
+    daily, tr, open_tr = simulate_fixed(ix, ok, entry_filter=momentum_filter(ix))
     t = (daily != 0).astype(float) * 0  # ops/año desde la lista de operaciones
     row = {}
     for lab, a, b in [("is", None, IS_END), ("oos", OOS_START, None)]:
@@ -278,7 +286,7 @@ def main():
     for lab in ["is", "oos"]:
         print(f"  {lab.upper():3s} {row[lab]}\n      {row[lab + '_trades']}")
     print("  operación abierta al final de los datos:", open_tr)
-    chosen = {"rule": f"Carry solo largo · TP +{TP*100:g} %, SL −{SL*100:g} % (a +{BE_STOP*100:g} % tras +{BE_TRIGGER*100:g} %), salida en contango", **row,
+    chosen = {"rule": f"Carry solo largo · TP +{TP*100:g} %, SL −{SL*100:g} % (a +{BE_STOP*100:g} % tras +{BE_TRIGGER*100:g} %), salida en contango · filtro momento 3m + MACD", **row,
               "equity": np.exp(daily.cumsum()), "bh": np.exp(r_w.cumsum()), "trades": tr}
 
     # Exporta la regla elegida para el dashboard de GCP

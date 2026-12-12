@@ -10,7 +10,7 @@ Investigación y despliegue en Google Cloud de un sistema de señales para el fu
 
 | | |
 |---|---|
-| Condición de compra | Curva en **backwardation**: carry = ln(C1/C4) × 4 > 0 al cierre anterior |
+| Condición de compra | Curva en **backwardation** (carry = ln(C1/C4) × 4 > 0), **WTI más alto que hace 3 meses** y **MACD(12,26) por encima de su señal(9)**, todo al cierre anterior |
 | Entrada | Al cierre, largo en el contrato cercano (se rueda 2 sesiones antes del vencimiento) |
 | Salida | +15 % (objetivo), −7,5 % (stop; sube a +1,5 % cuando la operación toca +10 %) o al cierre del día en que la curva pasa a contango |
 | Reentrada | Tras un objetivo o un stop se esperan 21 sesiones |
@@ -33,7 +33,7 @@ Investigación y despliegue en Google Cloud de un sistema de señales para el fu
 4. **Búsqueda de Sharpe 1 sobre el spot** ([research_spot.py](research_spot.py)): 36 estrategias de momentum, medias, rupturas y reversión, con y sin objetivo de volatilidad. Ninguna supera 0,31 fuera de muestra; el walk-forward anual da 0,01. Sin la curva, el precio del WTI casi no tiene señal aprovechable.
 5. **Hueco 2024–2026** ([reconstruct_gap.py](reconstruct_gap.py)): sin curva completa, se reconstruye con el WTI spot y la pendiente entre CL=F y un contrato diferido; el registro en vivo continúa esa historia.
 
-Todo se mide en precio WTI spot (EIA). Con la regla desplegada, 2006–2024 tiene 64 operaciones (19 en objetivo, 12 en stop, 3 en stop protegido, 30 por contango), CAGR +9,8 % y peor caída −26 %.
+Todo se mide en precio WTI spot (EIA). Con el filtro de momento 3 meses + MACD (elegido entre 27 filtros con 1987–2005), la regla desplegada da Sharpe 0,46 en 1987–2005 y 0,73 en 2006–2024 (+8,7 %/año, peor caída −22 %; 0,64 medido con máximo y mínimo diario). Ningún filtro ni combinación de objetivo/stop llega a Sharpe 1; lo realista hacia adelante es 0,4–0,6.
 
 **Límites:** costes de 5 pb por operación; el backtest solo tiene cierres y da un nivel por tocado cuando el cierre lo cruza (en vivo se usan el máximo y el mínimo del día); no se modelan huecos de precio; el 20 de abril de 2020, con precio negativo, queda fuera.
 
