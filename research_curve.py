@@ -110,33 +110,47 @@ def simulate_trades(idx: pd.Series, entry_ok: pd.Series, tp=None, sl=None, reent
     return p, pd.DataFrame(trades)
 
 
-def simulate_fixed(idx: pd.Series, entry_ok: pd.Series, level=0.10, cooldown=21):
-    """Solo largo con salida ÚNICAMENTE en +level (objetivo) o −level (stop), como órdenes límite/stop.
+TP, SL = 0.15, 0.075  # regla elegida por el usuario (rejilla de research_tpsl.py)
+BE_TRIGGER, BE_STOP = 0.10, 0.015  # al llegar a +10 % el stop sube a +1,5 % (decisión del usuario)
+
+
+def simulate_fixed(idx: pd.Series, entry_ok: pd.Series, tp=TP, sl=SL, cooldown=21, exit_on_signal=True,
+                   be_trigger=BE_TRIGGER, be_stop=BE_STOP):
+    """Solo largo. Salida en +tp (objetivo, orden límite), −sl (stop) o, si exit_on_signal, al cierre
+    del día en que la curva pasa a contango.
 
     Con datos de cierre: si el cierre cruza un nivel se asume que el nivel se tocó ese día y se
-    registra exactamente ±level (no se modelan huecos de precio). La entrada exige carry>0 el día
-    anterior y ninguna espera pendiente; tras cada salida se esperan `cooldown` sesiones.
-    Devuelve retornos diarios (log) de la estrategia y la lista de operaciones.
+    registra exactamente ese nivel (no se modelan huecos de precio). La entrada exige carry>0 el día
+    anterior y ninguna espera pendiente; tras una salida por objetivo o stop se esperan `cooldown` sesiones.
+    Devuelve retornos diarios (log) de la estrategia, la lista de operaciones y la operación abierta al final.
     """
     ok = entry_ok.shift(1).fillna(False).astype(bool).values
     px, dates = idx.values, idx.index
     daily = np.zeros(len(px))
-    trades, in_t, e_px, e_i, wait = [], False, 0.0, 0, 0
+    trades, in_t, e_px, e_i, wait, armed = [], False, 0.0, 0, 0, False
     for i in range(1, len(px)):
         if in_t:
             r = px[i] / e_px - 1
-            if r >= level or r <= -level:
-                lvl = level if r >= level else -level
+            stop = be_stop if armed else -sl  # el stop protegido se activa desde el día siguiente al +10 %
+            lvl = stop if r <= stop else tp if r >= tp else None
+            if lvl is not None:
                 daily[i] = np.log(e_px * (1 + lvl) / px[i - 1]) - COST
                 trades.append({"entry": dates[e_i], "exit": dates[i], "ret": lvl, "days": i - e_i,
-                               "reason": "objetivo" if lvl > 0 else "stop"})
+                               "reason": "objetivo" if lvl == tp else "stop protegido" if armed else "stop"})
                 in_t, wait = False, cooldown
+                continue
+            if be_trigger is not None and r >= be_trigger:
+                armed = True
+            if exit_on_signal and not ok[i]:
+                daily[i] = np.log(px[i] / px[i - 1]) - COST
+                trades.append({"entry": dates[e_i], "exit": dates[i], "ret": r, "days": i - e_i, "reason": "contango"})
+                in_t = False
                 continue
             daily[i] = np.log(px[i] / px[i - 1])
         else:
             wait = max(wait - 1, 0)
             if ok[i] and wait == 0:
-                in_t, e_px, e_i = True, px[i], i
+                in_t, e_px, e_i, armed = True, px[i], i, False
                 daily[i] -= COST
     open_trade = {"entry": dates[e_i], "ret_now": px[-1] / e_px - 1} if in_t else None
     return pd.Series(daily, index=dates), pd.DataFrame(trades), open_trade
@@ -147,6 +161,8 @@ def trade_stats(tr: pd.DataFrame) -> dict:
         return {}
     return {"n": int(len(tr)), "win_pct": round(float((tr.ret > 0).mean() * 100), 1),
             "hit10_pct": round(float((tr.ret >= 0.10).mean() * 100), 1),
+            "tp_pct": round(float((tr.reason == "objetivo").mean() * 100), 1),
+            "sl_pct": round(float((tr.reason == "stop").mean() * 100), 1),
             "avg_ret": round(float(tr.ret.mean() * 100), 2), "median_ret": round(float(tr.ret.median() * 100), 2),
             "worst": round(float(tr.ret.min() * 100), 1), "avg_days": round(float(tr.days.mean()), 0),
             "by_reason": tr.reason.value_counts().to_dict()}
@@ -230,8 +246,26 @@ def main():
         for lab in ["is", "oos"]:
             print(f"  {lab.upper():3s} {row[lab]}\n      {row[lab + '_trades']}")
 
-    # ---------- Regla definitiva del usuario: solo salidas en +10 % / −10 % ----------
-    daily, tr, open_tr = simulate_fixed(ix, ok, 0.10, 21)
+    # ---------- Regla definitiva del usuario: TP +15 %, SL −7,5 %, salida en contango ----------
+    # comparación: misma regla sin el stop protegido
+    d0, _, _ = simulate_fixed(ix, ok, be_trigger=None)
+    print("\n== Sin stop protegido ==")
+    for lab, m in [("IS", d0.index <= IS_END), ("OOS", d0.index >= OOS_START)]:
+        print(f"  {lab:3s} {stats(d0[m], d0[m] * 0)}")
+    d_fut, _, _ = simulate_fixed(ix, ok)
+    print("\n== Misma regla operando el futuro (referencia) ==")
+    for lab, m in [("IS", d_fut.index <= IS_END), ("OOS", d_fut.index >= OOS_START)]:
+        print(f"  {lab:3s} {stats(d_fut[m], d_fut[m] * 0)}")
+
+    # TODO EN WTI: precio spot del WTI (EIA vía FRED); señal = carry de la curva de futuros
+    w = pd.read_csv(RAW / "wti.csv")
+    w.columns = ["d", "p"]
+    w["d"], w["p"] = pd.to_datetime(w["d"]), pd.to_numeric(w["p"], errors="coerce")
+    spot = w.dropna().set_index("d")["p"]
+    spot = spot[spot > 0].reindex(ix.index).ffill().dropna()
+    ix, ok = spot, ok.reindex(spot.index)
+    r_w = np.log(spot / spot.shift(1)).fillna(0)
+    daily, tr, open_tr = simulate_fixed(ix, ok)
     t = (daily != 0).astype(float) * 0  # ops/año desde la lista de operaciones
     row = {}
     for lab, a, b in [("is", None, IS_END), ("oos", OOS_START, None)]:
@@ -240,11 +274,11 @@ def main():
         s = stats(daily[m], t[m])
         s["ops_year"] = round(len(trm) / (m.sum() / 252), 1)
         row[lab], row[lab + "_trades"] = s, trade_stats(trm)
-    print("\n== DEFINITIVA: carry solo largo, salida solo en +10 % / −10 %, espera 21 sesiones ==")
+    print(f"\n== DEFINITIVA: carry solo largo, TP +{TP*100:g} %, SL −{SL*100:g} % (sube a +{BE_STOP*100:g} % al llegar a +{BE_TRIGGER*100:g} %), salida en contango ==")
     for lab in ["is", "oos"]:
         print(f"  {lab.upper():3s} {row[lab]}\n      {row[lab + '_trades']}")
     print("  operación abierta al final de los datos:", open_tr)
-    chosen = {"rule": "Carry solo largo · salida solo en +10 % o −10 %", **row,
+    chosen = {"rule": f"Carry solo largo · TP +{TP*100:g} %, SL −{SL*100:g} % (a +{BE_STOP*100:g} % tras +{BE_TRIGGER*100:g} %), salida en contango", **row,
               "equity": np.exp(daily.cumsum()), "bh": np.exp(r_w.cumsum()), "trades": tr}
 
     # Exporta la regla elegida para el dashboard de GCP
@@ -262,14 +296,15 @@ def main():
                          "ret": round(float(t.ret * 100), 2), "days": int(t.days), "reason": t.reason}
                         for t in tl.itertuples()],
         # Precio del contrato cercano (EIA, diario) y todas las operaciones para pintar las señales
-        "price": {"x": [d.strftime("%Y-%m-%d") for d in df.loc[ix.index].index],
-                  "y": [round(float(v), 2) for v in df.loc[ix.index, "c1"]]},
+        "price_kind": "WTI spot (EIA)",
+        "price": {"x": [d.strftime("%Y-%m-%d") for d in ix.index], "y": [round(float(v), 2) for v in ix.values]},
         "all_trades": [{"entry": t.entry.strftime("%Y-%m-%d"), "exit": t.exit.strftime("%Y-%m-%d"),
-                        "entry_px": round(float(df.at[t.entry, "c1"]), 2), "exit_px": round(float(df.at[t.exit, "c1"]), 2),
+                        "entry_px": round(float(ix[t.entry]), 2),
+                        "exit_px": round(float(ix[t.entry] * (1 + t.ret)), 2),  # precio de la orden ejecutada
                         "ret": round(float(t.ret * 100), 2), "reason": t.reason}
                        for t in chosen["trades"].itertuples()],
         "open_at_end": ({"entry": open_tr["entry"].strftime("%Y-%m-%d"),
-                         "entry_px": round(float(df.at[open_tr["entry"], "c1"]), 2)} if open_tr else None),
+                         "entry_px": round(float(ix[open_tr["entry"]]), 2)} if open_tr else None),
     }, ensure_ascii=False), encoding="utf-8")
 
     w = pd.DataFrame(curves).resample("W-FRI").last()

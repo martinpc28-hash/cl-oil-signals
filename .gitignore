@@ -7,5 +7,8 @@ __pycache__/
 index.html
 gcp/preview.html
 
+# Estado semilla de un solo uso (se sube a GCS a mano al cambiar la regla)
+gcp/job/seed_state.json
+
 # Copia que hace gcp/deploy.ps1 de los scripts de indicadores para la imagen
 gcp/job/indicadores/

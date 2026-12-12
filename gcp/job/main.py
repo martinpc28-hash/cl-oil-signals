@@ -1,11 +1,11 @@
-"""Job diario de señales CL (WTI): carry solo largo con salida solo en +10 % o −10 %.
+"""Job diario de señales CL (WTI): carry solo largo con objetivo +15 %, stop −7,5 % y salida en contango.
 
 Regla (igual que simulate_fixed en research_curve.py):
   - Condición: carry > 0 el día anterior (backwardation: ln(C1/C4)*4 > 0).
   - Entrada al cierre si la condición se cumple y no hay espera pendiente.
-  - Salida ÚNICAMENTE al tocar +10 % (objetivo) o −10 % (stop), como órdenes límite/stop; se usa el
-    máximo y el mínimo del día. Cada operación termina exactamente en +10 % o −10 %.
-  - Tras cada salida: 21 sesiones de espera antes de volver a entrar.
+  - Salida al tocar +15 % (objetivo, orden límite) o −7,5 % (stop), con el máximo y el mínimo del día;
+    o al cierre del día en que la curva pasa a contango.
+  - Tras una salida por objetivo o stop: 21 sesiones de espera antes de volver a entrar.
   - El P&L se mide sobre el contrato mantenido, que se rueda al siguiente 2 sesiones antes del vencimiento.
 
 Estado y resultados en GCS (BUCKET): state.json, history.csv, index.html, latest.json.
@@ -31,7 +31,8 @@ from pandas.tseries.offsets import CustomBusinessDay
 BUCKET = os.environ.get("BUCKET", "")
 LOCAL = os.environ.get("LOCAL_DIR")  # para pruebas sin GCS
 HERE = Path(__file__).parent
-TP, SL, COOLDOWN = 0.10, 0.10, 21
+TP, SL, COOLDOWN = 0.15, 0.075, 21  # objetivo +15 %, stop −7,5 %, espera tras objetivo/stop
+BE_TRIGGER, BE_STOP = 0.10, 0.015    # al tocar +10 % el stop sube a +1,5 %
 CODES = "FGHJKMNQUVXZ"
 UA = {"User-Agent": "Mozilla/5.0 (oil-signals research job)"}
 
@@ -177,19 +178,32 @@ def step(st: dict, d: pd.Timestamp, px: dict[str, pd.DataFrame]) -> list[dict]:
     ds = d.strftime("%Y-%m-%d")
     if st["in_trade"]:
         e = st["entry"]
-        tp_idx, sl_idx = e["index"] * (1 + TP), e["index"] * (1 - SL)
+        armed = bool(e.get("armed"))  # el stop ya se subió a +BE_STOP en una sesión anterior
+        stop = BE_STOP if armed else -SL
+        tp_idx, sl_idx = e["index"] * (1 + TP), e["index"] * (1 + stop)
         hi_idx = idx_prev * (h_high / hp) if hp and np.isfinite(h_high) else st["index"]
         lo_idx = idx_prev * (h_low / hp) if hp and np.isfinite(h_low) else st["index"]
-        lvl = -SL if lo_idx <= sl_idx else TP if hi_idx >= tp_idx else None
+        lvl = stop if lo_idx <= sl_idx else TP if hi_idx >= tp_idx else None
+        days = int(len(pd.bdate_range(e["date"], ds, freq=BDAY)) - 1)
+        if lvl is None and not armed and hi_idx >= e["index"] * (1 + BE_TRIGGER):
+            e["armed"] = True  # tocó +10 %: desde la próxima sesión el stop está en +1,5 %
+            events.append({"type": "STOP_PROTEGIDO", "date": ds, "stop_px": round(e["px"] * (1 + BE_STOP), 2)})
         if lvl is not None:
             # precio de salida en el contrato mantenido equivalente al nivel
-            exit_px = hp * (e["index"] * (1 + lvl) / idx_prev) if hp else np.nan
+            exit_px = e["px"] * (1 + lvl)  # precio WTI del nivel ejecutado
             tr = {"entry": e["date"], "exit": ds, "entry_px": e["px"], "exit_px": round(float(exit_px), 2),
-                  "ret": round(lvl * 100, 2), "days": int(len(pd.bdate_range(e["date"], ds, freq=BDAY)) - 1),
-                  "reason": "objetivo" if lvl > 0 else "stop"}
+                  "ret": round(lvl * 100, 2), "days": days,
+                  "reason": "objetivo" if lvl == TP else "stop protegido" if armed else "stop"}
             st["trades"].append(tr)
             st["index"] = e["index"] * (1 + lvl)  # la operación se cierra exactamente en el nivel
             st["in_trade"], st["entry"], st["cooldown"] = False, None, COOLDOWN
+            events.append({"type": "SALIDA", **tr})
+        elif not ok:  # la curva pasó a contango: se vende al cierre
+            r = st["index"] / e["index"] - 1
+            tr = {"entry": e["date"], "exit": ds, "entry_px": e["px"], "exit_px": round(float(h_close), 2),
+                  "ret": round(r * 100, 2), "days": days, "reason": "contango"}
+            st["trades"].append(tr)
+            st["in_trade"], st["entry"] = False, None
             events.append({"type": "SALIDA", **tr})
     else:
         st["cooldown"] = max(st["cooldown"] - 1, 0)
@@ -253,10 +267,12 @@ def main():
         e = st["entry"]
         cur.update({"signal": "COMPRA" if e["date"] == st["last_date"] else "MANTENER",
                     "entry": e, "pnl": round((st["index"] / e["index"] - 1) * 100, 2),
-                    "tp_px": round(e["px"] * (1 + TP), 2), "sl_px": round(e["px"] * (1 - SL), 2)})
+                    "tp_px": round(e["px"] * (1 + TP), 2),
+                    "sl_px": round(e["px"] * (1 + (BE_STOP if e.get("armed") else -SL)), 2), "armed": bool(e.get("armed"))})
     else:
         just_exit = st["trades"] and st["trades"][-1]["exit"] == st["last_date"]
-        cur["signal"] = ("OBJETIVO" if st["trades"][-1]["reason"] == "objetivo" else "STOP") if just_exit else "FUERA"
+        cur["signal"] = ({"objetivo": "OBJETIVO", "stop": "STOP", "contango": "CONTANGO"}[st["trades"][-1]["reason"]]
+                         if just_exit else "FUERA")
         cur["why"] = ("espera tras objetivo/stop" if st["cooldown"] > 0 else
                       "curva en contango (carry ≤ 0)" if not st.get("prev_ok") else "pendiente de entrada")
     # Precio continuo CL=F desde el final de los datos de la EIA, para enlazar el gráfico con el periodo en vivo
@@ -273,7 +289,9 @@ def main():
                "history": hist.tail(800).to_dict(orient="list"),
                "ovx": ovx_info(), "stocks": stocks_info(),
                "backtest": json.loads((HERE / "backtest.json").read_text(encoding="utf-8")),
-               "rule": {"tp": TP * 100, "sl": SL * 100, "cooldown": COOLDOWN}}
+               "recon": (json.loads((HERE / "recon.json").read_text(encoding="utf-8"))
+                         if (HERE / "recon.json").exists() else {"trades": []}),
+               "rule": {"tp": TP * 100, "sl": SL * 100, "be_trigger": BE_TRIGGER * 100, "be_stop": BE_STOP * 100, "cooldown": COOLDOWN}}
 
     blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str).replace("</", "<\\/")
     html = (HERE / "template.html").read_text(encoding="utf-8").replace("/*DATA*/null", blob)

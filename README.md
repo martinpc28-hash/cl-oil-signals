@@ -12,8 +12,8 @@ Investigación y despliegue en Google Cloud de un sistema de señales para el fu
 |---|---|
 | Condición de compra | Curva en **backwardation**: carry = ln(C1/C4) × 4 > 0 al cierre anterior |
 | Entrada | Al cierre, largo en el contrato cercano (se rueda 2 sesiones antes del vencimiento) |
-| Salida | **Solo** en +10 % (objetivo) o −10 % (stop): cada operación termina en +10 % o −10 % |
-| Reentrada | Tras cada salida se esperan 21 sesiones |
+| Salida | +15 % (objetivo), −7,5 % (stop; sube a +1,5 % cuando la operación toca +10 %) o al cierre del día en que la curva pasa a contango |
+| Reentrada | Tras un objetivo o un stop se esperan 21 sesiones |
 
 ## Cómo se eligió (sin mirar el resultado)
 
@@ -26,9 +26,14 @@ Investigación y despliegue en Google Cloud de un sistema de señales para el fu
 | Tendencia 200 días | 0,54 | −0,01 |
 | Momentum 12 meses | 0,25 | −0,03 |
 | Comprar y mantener el futuro | 0,43 | −0,06 |
-| **Carry solo largo con salidas solo en ±10 % (desplegada)** | **0,48** | **0,18** |
+| Carry solo largo con salidas solo en ±10 % | 0,48 | 0,18 |
+| Carry: objetivo +15 %, stop −7,5 %, salida en contango (futuro) | 0,59 | 0,63 |
 
-Con la regla desplegada, el periodo 2006–2024 tiene 41 operaciones, un 59 % ganadoras y una peor caída del −31 %. La ventaja es modesta.
+3. **Objetivo y stop** ([research_tpsl.py](research_tpsl.py)): rejilla de 70 combinaciones. Salir también al pasar a contango sube la mediana del Sharpe fuera de muestra de 0,05 a 0,33. La combinación +15 % / −7,5 % está en el centro de la zona estable (TP 10–15 %, SL 5–7,5 %). Ojo: saber que esa zona es la mejor después de 2005 requiere mirar el resultado; la elección estrictamente previa (TP 20 %, sin stop) dio 0,38.
+4. **Búsqueda de Sharpe 1 sobre el spot** ([research_spot.py](research_spot.py)): 36 estrategias de momentum, medias, rupturas y reversión, con y sin objetivo de volatilidad. Ninguna supera 0,31 fuera de muestra; el walk-forward anual da 0,01. Sin la curva, el precio del WTI casi no tiene señal aprovechable.
+5. **Hueco 2024–2026** ([reconstruct_gap.py](reconstruct_gap.py)): sin curva completa, se reconstruye con el WTI spot y la pendiente entre CL=F y un contrato diferido; el registro en vivo continúa esa historia.
+
+Todo se mide en precio WTI spot (EIA). Con la regla desplegada, 2006–2024 tiene 64 operaciones (19 en objetivo, 12 en stop, 3 en stop protegido, 30 por contango), CAGR +9,8 % y peor caída −26 %.
 
 **Límites:** costes de 5 pb por operación; el backtest solo tiene cierres y da un nivel por tocado cuando el cierre lo cruza (en vivo se usan el máximo y el mínimo del día); no se modelan huecos de precio; el 20 de abril de 2020, con precio negativo, queda fuera.
 
