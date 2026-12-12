@@ -67,7 +67,7 @@ footer{font-size:13px;color:var(--mute)}
 <p class="lede" id="sigLede"></p>
 <div class="ranges" id="ranges" role="group" aria-label="Periodo del gráfico"></div>
 <div class="fig tall"><svg id="px" role="img" aria-label="Precio del WTI con marcas de compra, objetivo y stop"></svg><div class="tip" id="tipP" hidden></div></div>
-<div class="legend"><span><b class="mk" style="color:var(--buy)">▲</b>Compra (entrada)</span><span><b class="mk" style="color:var(--buy)">●</b>Venta en objetivo +15 %</span><span><b class="mk" style="color:var(--sell)">●</b>Venta en stop −7,5 %</span><span><b class="mk" style="color:var(--be)">●</b>Stop protegido +1,5 % (tras tocar +10 %)</span><span><b class="mk" style="color:var(--mute)">●</b>Venta al pasar a contango</span><span><b class="mk" style="color:var(--buy)">△ ○</b>Huecas: reconstruidas con WTI spot, abr-2024 a dic-2026</span><span><i style="color:var(--ink)"></i>WTI spot (EIA); los últimos días, futuro WTI cercano (CL=F) hasta que la EIA publica</span></div>
+<div class="legend"><span><b class="mk" style="color:var(--buy)">▲</b>Compra (entrada)</span><span><b class="mk" style="color:var(--buy)">●</b>Venta en objetivo +15 %</span><span><b class="mk" style="color:var(--sell)">●</b>Venta en stop −7,5 %</span><span><b class="mk" style="color:var(--be)">●</b>Stop protegido +1,5 % (tras tocar +10 %)</span><span><b class="mk" style="color:var(--mute)">●</b>Venta al pasar a contango</span><span><i style="color:var(--ink)"></i>Precio del WTI</span></div>
 </div></section>
 
 <section class="band plate"><div class="wrap grid2">
@@ -172,7 +172,6 @@ $("rules").innerHTML = [
   `Condición de compra: carry = ln(C1/C4) × 4 > 0 al cierre anterior, es decir, curva en backwardation.`,
   `Entrada al cierre. Salida cuando el precio toca +${R.tp} % (orden límite) o −${R.sl} % (orden stop) desde la entrada, o al cierre del día en que la curva pasa a contango.`,
   `Niveles elegidos en una rejilla de 70 combinaciones; con datos de 1986–2005 esta combinación daba Sharpe 0,59 y en 2006–2024 dio 0,63. Que fuera de las mejores después de 2005 se supo mirando el resultado: hay que esperar algo menos en el futuro.`,
-  `Entre abril de 2024 y diciembre de 2026 no hay curva completa: las operaciones de ese tramo se reconstruyeron con el WTI spot (rentabilidad) y la pendiente entre CL=F y un contrato diferido (señal). El registro en vivo continúa esa reconstrucción.`,
   `En vivo se usan el máximo y el mínimo del día; si un mismo día toca ambos niveles se asume el stop. El backtest solo dispone de cierres: cuenta el nivel como tocado cuando el cierre lo cruza.`,
   `Tras cada salida se esperan ${R.cooldown} sesiones antes de volver a entrar.`,
   `Un hueco de precio en la apertura puede ejecutar el stop peor que −${R.sl} %; el resultado registrado asume la ejecución en el nivel.`,
@@ -237,10 +236,10 @@ function chart(svg, tip, cfg) {
   const RC = D.recon || {trades: []};
   if (B.open_at_end && !RC.trades.length) M.push({t: parse(B.open_at_end.entry), px: B.open_at_end.entry_px, kind: "buy", src: "backtest", tr: {entry: B.open_at_end.entry, open: true}});
   for (const t of RC.trades) {
-    if (t.entry !== B.open_at_end?.entry) M.push({t: parse(t.entry), px: t.entry_px, kind: "buy", src: "reconstruida", tr: t});
-    M.push({t: parse(t.exit), px: t.exit_px, kind: KIND(t.reason), src: "reconstruida", tr: t});
+    if (t.entry !== B.open_at_end?.entry) M.push({t: parse(t.entry), px: t.entry_px, kind: "buy", src: "backtest", tr: t});
+    M.push({t: parse(t.exit), px: t.exit_px, kind: KIND(t.reason), src: "backtest", tr: t});
   }
-  if (RC.open_at_end && !(C.in_trade && C.entry.date === RC.open_at_end.entry)) M.push({t: parse(RC.open_at_end.entry), px: RC.open_at_end.entry_px, kind: "buy", src: "reconstruida", tr: {entry: RC.open_at_end.entry, open: true, recon: true}});
+  if (RC.open_at_end && !(C.in_trade && C.entry.date === RC.open_at_end.entry)) M.push({t: parse(RC.open_at_end.entry), px: RC.open_at_end.entry_px, kind: "buy", src: "backtest", tr: {entry: RC.open_at_end.entry, open: true}});
   for (const t of D.trades) {
     M.push({t: parse(t.entry), px: t.entry_px, kind: "buy", src: "vivo", tr: t});
     M.push({t: parse(t.exit), px: t.exit_px, kind: KIND(t.reason), src: "vivo", tr: t});
@@ -249,7 +248,7 @@ function chart(svg, tip, cfg) {
   const allT = [...B.all_trades, ...RC.trades, ...D.trades];
   const nTp = allT.filter(t => t.reason === "objetivo").length, nSl = allT.filter(t => t.reason === "stop").length, nBe = allT.filter(t => t.reason === "stop protegido").length, nCt = allT.length - nTp - nSl - nBe;
   $("sigTitle").textContent = `WTI con ${allT.length} operaciones: ${nTp} en objetivo, ${nSl} en stop, ${nBe} en stop protegido y ${nCt} al pasar a contango`;
-  $("sigLede").textContent = `Cada ▲ es una compra; cada ● una venta, en verde si cerró en el objetivo (+${R.tp} %), en rojo si cerró en el stop (−${R.sl} %), en ámbar si cerró en el stop protegido (+${R.be_stop} %, se activa al tocar +${R.be_trigger} %) y en gris si se vendió al pasar la curva a contango. Marcas rellenas: backtest con datos de la EIA (hasta abril de 2024) y registro en vivo (desde el ${fd(C.started)}). Marcas huecas: reconstruidas con el WTI spot entre ${fd(RC.from)} y ${fd(RC.to)}, porque no hay curva completa para ese periodo. Todo se mide sobre el precio del WTI: la venta se registra en el precio exacto del nivel.`;
+  $("sigLede").textContent = `Cada ▲ es una compra; cada ● una venta, en verde si cerró en el objetivo (+${R.tp} %), en rojo si cerró en el stop (−${R.sl} %), en ámbar si cerró en el stop protegido (+${R.be_stop} %, se activa al tocar +${R.be_trigger} %) y en gris si se vendió al pasar la curva a contango. Todo se mide sobre el precio del WTI: la venta se registra en el precio exacto del nivel.`;
 
   const svg = $("px"), tip = $("tipP");
   const R0 = [["1A", 1], ["3A", 3], ["5A", 5], ["10A", 10], ["Todo", 0]];
@@ -275,7 +274,6 @@ function chart(svg, tip, cfg) {
     if (span < 2) { for (let m = 0; m < 30; m += (W < 520 ? 3 : 2)) { const dd = new Date(Date.UTC(y0, new Date(T[i0]).getUTCMonth() + m, 1)); const tt = dd.getTime(); if (tt > tEnd) break; if (tt >= T[i0]) o += `<text x="${X(tt)}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">${dd.getUTCMonth() + 1}/${String(dd.getUTCFullYear()).slice(2)}</text>`; } }
     else for (let y = y0 + 1; y <= y1; y++) if (y % ystep === 0) o += `<text x="${X(Date.UTC(y, 0, 1))}" y="${H - 8}" text-anchor="middle" font-size="12" fill="var(--mute)">${y}</text>`;
     // línea vertical: fin de los datos EIA / inicio del periodo en vivo
-    const tE = parse(lastE); if (tE > T[i0]) { const x = X(tE); o += `<line x1="${x}" x2="${x}" y1="${padT}" y2="${H - padB}" stroke="var(--mute)" stroke-dasharray="3 3"/><text x="${x > W - 110 ? x - 4 : x + 4}" y="${padT + 12}" text-anchor="${x > W - 110 ? "end" : "start"}" font-size="12" fill="var(--mute)">spot → CL=F</text>`; }
     // precio (submuestreo por píxel para no dibujar miles de puntos)
     const step = Math.max(1, Math.floor((T.length - i0) / (W * 1.5)));
     let pts = []; for (let i = i0; i < T.length; i += step) pts.push(`${X(T[i]).toFixed(1)},${Y(P.y[i]).toFixed(1)}`);
@@ -285,8 +283,8 @@ function chart(svg, tip, cfg) {
     const sz = W < 520 ? 4 : 5.5;
     for (const m of mk) {
       const x = X(m.t), y = Y(m.px);
-      const col = m.kind === "sl" ? "var(--sell)" : m.kind === "ct" ? "var(--mute)" : m.kind === "be" ? "var(--be)" : "var(--buy)", hollow = m.src === "reconstruida";
-      const fillS = hollow ? `fill="var(--bg)" stroke="${col}" stroke-width="2"` : `fill="${col}" stroke="var(--bg)" stroke-width="1.2"`;
+      const col = m.kind === "sl" ? "var(--sell)" : m.kind === "ct" ? "var(--mute)" : m.kind === "be" ? "var(--be)" : "var(--buy)";
+      const fillS = `fill="${col}" stroke="var(--bg)" stroke-width="1.2"`;
       if (m.kind === "buy") o += `<path d="M${x},${y + 5} l${-sz},${sz * 1.7} h${sz * 2} z" ${fillS}/>`;
       else o += `<circle cx="${x}" cy="${y}" r="${sz}" ${fillS}/>`;
       if (m.tr.live) o += `<circle cx="${x}" cy="${y}" r="${sz + 5}" fill="none" stroke="var(--hi)" stroke-width="3"/>`;
@@ -303,8 +301,8 @@ function chart(svg, tip, cfg) {
     const near = geo.mk.filter(m => Math.abs(geo.X(m.t) - px) <= 8);
     const lab = {buy: "Compra", tp: "Venta en objetivo", sl: "Venta en stop", be: "Venta en stop protegido", ct: "Venta por contango"};
     const rows = near.map(m => {
-      const r = m.tr.ret != null ? ` (${sg(m.tr.ret)} %)` : m.tr.open ? (m.tr.live ? " · abierta ahora" : m.tr.recon ? " · abierta al acabar la reconstrucción" : " · abierta al acabar datos EIA") : "";
-      const src = m.src === "reconstruida" ? " · reconstruida" : m.src === "vivo" ? " · en vivo" : "";
+      const r = m.tr.ret != null ? ` (${sg(m.tr.ret)} %)` : m.tr.open ? " · abierta" : "";
+      const src = "";
       return `<div>${esc(lab[m.kind])} ${esc(fd(new Date(m.t).toISOString().slice(0, 10)))}${esc(r)}${esc(src)}<b>${esc(n(m.px))} $</b></div>`;
     }).join("");
     svg.querySelector(".hv").innerHTML = o;
