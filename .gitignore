@@ -1,0 +1,11 @@
+# Datos descargados (se regeneran con fetch_data.py; las fuentes cambian y revisan historia)
+data/
+__pycache__/
+*.pyc
+
+# Páginas generadas
+index.html
+gcp/preview.html
+
+# Copia que hace gcp/deploy.ps1 de los scripts de indicadores para la imagen
+gcp/job/indicadores/

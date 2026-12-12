@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Laboratorio del petróleo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: graphics desk de un diario, sobrio, el hallazgo como titular.
+   IDEA: lámina de laboratorio: tres franjas sobre el mismo eje temporal (precio, volatilidad, inventarios).
+   PICTURE: el gráfico apilado WTI / OVX / inventarios vs banda estacional.
+   COLOUR and TYPE: blanco, negro, planos de hormigón, amarillo de seguridad en un solo elemento; Hanken Grotesk.
+   LAYOUT: titular modesto, cifras clave, lámina grande, luego tablas de evidencia y límites. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#1a1a19);--ink:light-dark(#111,#ececea);--mute:light-dark(#5d5d58,#a3a39e);--plane:light-dark(#d8d8d4,#2b2b29);--line:light-dark(#c4c4bf,#3c3c39);--hi:#ffe600;--c-wti:light-dark(#111,#f2f2ef);--c-ovx:light-dark(#1f5fd1,#7fb0ff);--c-rv:light-dark(#d9480f,#ffa06b);--c-stk:light-dark(#0f7a55,#5fd6a6);--c-avg:light-dark(#8a3ffc,#c3a2ff);--neg:light-dark(#b3261e,#ff8a80);--pos:light-dark(#1f6f43,#7fd4a2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-weight:500;font-size:clamp(28px,4.2vw,46px);line-height:1.05;text-wrap:balance;margin:0 0 14px;max-width:24ch}
+h2{font-weight:500;font-size:26px;line-height:1.15;margin:0 0 8px;text-wrap:balance}
+.lede{color:var(--mute);max-width:68ch;margin:0}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;background:var(--line);margin-top:28px;border:1px solid var(--line)}
+.kpi{background:var(--bg);padding:14px 16px}
+.kpi b{display:block;font-weight:500;font-size:clamp(24px,3vw,32px);line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi span{font-size:13px;color:var(--mute)}
+.kpi.hl{background:var(--hi);color:#111}.kpi.hl span{color:#3a3a00}
+.plate{background:var(--plane)}
+.fig{position:relative;min-height:560px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+#plate{touch-action:pan-y;cursor:crosshair}#plate:focus-visible{outline:2px solid var(--ink);outline-offset:4px}
+.tip{position:absolute;top:12px;z-index:2;background:var(--bg);color:var(--ink);border:1px solid var(--line);box-shadow:0 6px 18px rgb(0 0 0/.14);padding:8px 10px;font-size:13px;line-height:1.5;pointer-events:none;min-width:200px}
+.tip .d{font-weight:700;margin-bottom:2px}
+.tip div{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.tip i{width:9px;height:9px;border-radius:50%;flex:none}
+.tip b{margin-left:auto;padding-left:14px;font-weight:500;font-variant-numeric:tabular-nums}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mute);margin:10px 0 0}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:6px;background:currentColor}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr));gap:40px 56px}
+.rows{margin-top:16px}
+.row{display:grid;grid-template-columns:8.5em minmax(0,1fr) 4.6em;align-items:center;gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
+.row .bar{position:relative;height:18px}
+.row .bar::before{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;border-left:1px solid var(--line)}
+.row .bar s{position:absolute;top:0;bottom:0;text-decoration:none}
+.row .v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.row small{display:block;color:var(--mute);font-size:13px}
+.row.now{font-weight:700}.row.now .lab::after{content:" · ahora";background:var(--hi);color:#111;font-weight:500;font-size:13px;padding:0 5px;margin-left:4px}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+ul.find{padding-left:1.1em;max-width:72ch}ul.find li{margin:0 0 10px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{font-weight:500;color:var(--mute);font-size:13px}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere;font-size:14px}
+a{color:inherit}
+footer{font-size:13px;color:var(--mute)}
+.nav{border-bottom:1px solid var(--line);padding:0 max(5vw,16px)}.nav .wrap{display:flex;flex-wrap:wrap;gap:4px 24px;align-items:center;min-height:48px;font-size:15px}
+.nav a{color:inherit;padding:12px 0}.nav b{font-weight:700}
+@media(max-width:1100px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:520px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.fig{min-height:480px}.row{grid-template-columns:7em minmax(0,1fr) 4.2em;font-size:14px}table{font-size:13px}}
+</style>
+</head>
+<body>
+<nav class="nav"><div class="wrap"><a href="index.html">← Señales CL</a><b>Indicadores del petróleo</b></div></nav>
+<header class="band"><div class="wrap">
+<h1 id="title">Laboratorio del petróleo</h1>
+<p class="lede" id="lede"></p>
+<div class="kpis" id="kpis"></div>
+</div></header>
+
+<section class="band plate"><div class="wrap">
+<h2>Precio, volatilidad e inventarios desde 2015</h2>
+<p class="lede">WTI semanal (EIA), OVX de Cboe frente a la volatilidad realizada a 21 días, e inventarios comerciales de crudo frente a su media de los cinco años anteriores para la misma semana.</p>
+<div class="fig"><svg id="plate" role="img" aria-label="Gráfico apilado de WTI, OVX e inventarios. Pasa el cursor o usa las flechas para ver cada semana."></svg><div id="tip" class="tip" hidden></div></div>
+<p class="note">Pasa el cursor (o toca en el móvil) sobre el gráfico para ver la fecha y los valores de esa semana. Con el gráfico seleccionado, las flechas ← → avanzan semana a semana.</p>
+<div class="legend"><span><i style="color:var(--c-wti)"></i>WTI $/barril</span><span><i style="color:var(--c-ovx)"></i>OVX</span><span><i style="color:var(--c-rv)"></i>Volatilidad realizada 21 d</span><span><i style="color:var(--c-stk)"></i>Inventarios</span><span><i style="color:var(--c-avg)"></i>Media 5 años misma semana</span></div>
+</div></section>
+
+<section class="band"><div class="wrap grid2">
+<div>
+<h2>La volatilidad alta del OVX precedió a mejores retornos</h2>
+<p class="lede">Retorno medio del WTI en los 21 días hábiles siguientes, según el quintil del OVX ese día. Desde <span id="ovxStart"></span>.</p>
+<div class="rows" id="ovxRows"></div>
+<p class="note">La barra muestra el retorno medio; la cifra pequeña, el % de veces que subió.</p>
+</div>
+<div>
+<h2>La sorpresa semanal de inventarios no anticipa el precio</h2>
+<p class="lede">Retorno del WTI en las 4 semanas tras la publicación, según cuánto se desvió la variación semanal de lo normal para esa semana. Desde 2000.</p>
+<div class="rows" id="surRows"></div>
+<p class="note" id="surNote"></p>
+</div>
+</div></section>
+
+<section class="band plate"><div class="wrap grid2">
+<div>
+<h2>Qué dicen los datos</h2>
+<ul class="find" id="find"></ul>
+</div>
+<div>
+<h2>El OVX predice la volatilidad mejor que el pasado</h2>
+<div class="scroll"><table id="ovxTbl"></table></div>
+<p class="note" id="vrpNote"></p>
+</div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>Límites</h2>
+<ul class="find">
+<li>Son medias históricas sin costes de transacción ni prueba fuera de muestra. Los quintiles se calculan con toda la historia, así que hay sesgo de anticipación.</li>
+<li>Las ventanas de 21 días se solapan, por lo que las observaciones no son independientes y la significación real es menor de lo que sugiere el número de días.</li>
+<li>El dato de inventarios tiene fecha viernes y se publica el miércoles siguiente; el retorno se mide desde la semana de publicación.</li>
+<li>Abril de 2020 (WTI negativo) queda excluido de los retornos.</li>
+<li>Esto es un ejercicio exploratorio, no una recomendación de inversión.</li>
+</ul>
+<footer>
+<p>Fuentes sin clave API, descargadas el <span id="dl"></span> y guardadas en local: Cboe (OVX), EIA (precio spot WTI vía FRED e inventarios semanales WCESTUS1), Yahoo Finance (futuro CL=F, solo para los días que la EIA aún no ha publicado, ajustado por la diferencia media spot-futuro de los últimos 20 días), Departamento del Tesoro de EE. UU. (curva de tipos). Código: <code>oil-lab/fetch_data.py</code>, <code>oil-lab/analyze.py</code>, <code>oil-lab/build.py</code>.</p>
+</footer>
+</div></section>
+
+<script>
+{
+const D = /*DATA*/null;
+const L = D.latest, S = D.stats, C = D.charts, T = D.tables;
+const $ = id => document.getElementById(id);
+const esc = v => String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const n = (x, d = 1) => Number(x).toLocaleString("es-ES", {minimumFractionDigits: d, maximumFractionDigits: d});
+const sg = (x, d = 1) => (x > 0 ? "+" : x < 0 ? "−" : "") + n(Math.abs(x), d);
+const fd = s => { const [y, m, d] = s.split("-"); return `${+d}/${+m}/${y}`; };
+
+const q5 = T.ovx[T.ovx.length - 1], q1 = T.ovx[0];
+$("title").textContent = `El WTI cae un ${n(Math.abs(L.wti_chg_1m), 0)}% en un mes con el OVX en el percentil ${n(L.ovx_pct, 0)}`;
+$("lede").textContent = `Con Cboe, EIA y el Tesoro, todos gratis y sin clave, se puede montar un laboratorio del crudo en una tarde. Lo más útil: el OVX anticipa la volatilidad futura y, en sus quintiles altos, precedió a retornos a un mes mejores (${sg(q5.ret_fwd21)}% de media frente a ${sg(q1.ret_fwd21)}% en el más bajo). Las sorpresas semanales de inventarios, en cambio, no dicen casi nada del precio.`;
+
+const kpis = [
+  ["WTI", "$" + n(L.wti, 2), `${sg(L.wti_chg_1m)}% en un mes · ${fd(L.wti_date)}` +
+    (L.wti_fill_days && L.wti_fill_days.length ? ` · EIA hasta ${fd(L.wti_eia_last)}, después futuro CL=F ajustado (${sg(L.wti_basis_20d, 2)} $)` : "")],
+  ["OVX", n(L.ovx, 1), `percentil ${n(L.ovx_pct, 0)} desde 2009 · ${fd(L.ovx_date)}`, true],
+  ["Volatilidad realizada 21 d", n(L.rv21, 1), "anualizada, WTI"],
+  ["Inventarios", n(L.stocks, 1) + " M bbl", `${sg(L.dev_pct)}% vs media 5 años · ${fd(L.stocks_date)}`],
+  ["Variación semanal", sg(L.chg, 1) + " M", `lo normal: ${sg(L.avg5_chg, 1)} M`],
+  ["Bono a 10 años", n(L.y10, 2) + "%", `pendiente 10a−2a: ${sg(L.slope, 2)} pp`],
+];
+$("kpis").innerHTML = kpis.map(([k, v, s, h]) => `<div class="kpi${h ? " hl" : ""}"><span>${esc(k)}</span><b>${esc(v)}</b><span>${esc(s)}</span></div>`).join("");
+
+function bars(el, rows, key, sub, nowIdx) {
+  const m = Math.max(...rows.map(r => Math.abs(r[key]))) || 1;
+  $(el).innerHTML = rows.map((r, i) => {
+    const w = Math.abs(r[key]) / m * 50, neg = r[key] < 0;
+    const style = `left:${neg ? 50 - w : 50}%;width:${w}%;background:${neg ? "var(--neg)" : "var(--pos)"}`;
+    return `<div class="row${i === nowIdx ? " now" : ""}"><span class="lab">${esc(r.q)}<small>${esc(sub(r))}</small></span><span class="bar"><s style="${style}"></s></span><span class="v">${esc(sg(r[key], 2))}%</span></div>`;
+  }).join("");
+}
+// quintil actual del OVX: el de media más cercana
+const ovxQ = T.ovx.reduce((b, r, i) => Math.abs(r.ovx - L.ovx) < Math.abs(T.ovx[b].ovx - L.ovx) ? i : b, 0);
+bars("ovxRows", T.ovx, "ret_fwd21", r => `OVX medio ${n(r.ovx, 0)} · sube ${n(r.hit, 0)}%`, ovxQ);
+$("ovxStart").textContent = fd(S.ovx_start);
+bars("surRows", T.surprise, "fwd4", r => `${r.n} semanas`, null);
+$("surNote").textContent = `Correlación entre sorpresa y retorno de la semana siguiente: ${n(S.corr_surprise_fwd1, 3)}. Esta semana la sorpresa fue de ${sg(L.surprise, 1)} M de barriles (acumulación mayor de lo normal).`;
+
+$("ovxTbl").innerHTML = `<thead><tr><th>Quintil OVX</th><th>OVX medio</th><th>Vol. realizada siguiente</th><th>Ret. 21 d</th><th>% sube</th></tr></thead><tbody>` +
+  T.ovx.map(r => `<tr><td>${esc(r.q)}</td><td>${esc(n(r.ovx))}</td><td>${esc(n(r.rv_fwd))}</td><td>${esc(sg(r.ret_fwd21, 2))}%</td><td>${esc(n(r.hit, 0))}%</td></tr>`).join("") + `</tbody>`;
+$("vrpNote").textContent = `Correlación del OVX con la volatilidad realizada del mes siguiente: ${n(S.corr_ovx_rvfwd, 2)}, frente a ${n(S.corr_rvpast_rvfwd, 2)} usando la volatilidad del mes pasado. El OVX cotizó de media ${n(S.vrp_mean, 1)} puntos por encima de lo que luego se realizó (prima positiva el ${n(S.vrp_pos_pct, 0)}% de los días).`;
+
+const devTop = T.dev[T.dev.length - 2], devLow = T.dev[1];
+$("find").innerHTML = [
+  `El OVX es mejor termómetro de la volatilidad que viene que la volatilidad reciente (${n(S.corr_ovx_rvfwd, 2)} frente a ${n(S.corr_rvpast_rvfwd, 2)} de correlación). Sirve para dimensionar posiciones y stops.`,
+  `Comprar crudo con el OVX en su quintil alto dio ${sg(q5.ret_fwd21)}% de media a 21 días y subió el ${n(q5.hit, 0)}% de las veces; en el quintil bajo, ${sg(q1.ret_fwd21)}%. El miedo extremo tiende a pagarse, pero con mucha dispersión.`,
+  `La sorpresa semanal de inventarios mueve el precio el día del dato, pero no deja rastro en las semanas siguientes (correlación ${n(S.corr_surprise_fwd1, 3)}). No es una señal para operar a varias semanas.`,
+  `El nivel de inventarios frente a su media estacional tampoco ordena bien los retornos: la relación no es monótona (con inventarios altos ${sg(devTop.fwd4)}%, con bajos ${sg(devLow.fwd4)}%) y la correlación es ${n(S.corr_dev_fwd4, 3)}.`,
+  `Ahora: inventarios un ${n(Math.abs(L.dev_pct), 1)}% ${L.dev_pct < 0 ? "por debajo" : "por encima"} de lo normal, una acumulación inesperada de ${n(L.surprise, 1)} M esta semana y correlación a 52 semanas entre el crudo y el bono a 10 años de ${n(L.corr_oil_y10_52w, 2)}.`,
+].map(t => `<li>${esc(t)}</li>`).join("");
+$("dl").textContent = fd(D.source_dir);
+
+// ---------- Lámina apilada ----------
+const svg = $("plate");
+const parse = s => { const [y, m, d] = s.split("-"); return Date.UTC(+y, +m - 1, +d); };
+function draw() {
+  const W = svg.clientWidth, H = svg.clientHeight; if (!W || !H) return;
+  const small = W < 520, padL = small ? 34 : 48, padR = 12, gap = 26;
+  const hs = [0.4, 0.3, 0.3].map(f => (H - 30 - gap * 2) * f);
+  const t0 = parse(C.wti.x[0]), t1 = parse(C.wti.x[C.wti.x.length - 1]);
+  const X = t => padL + (t - t0) / (t1 - t0) * (W - padL - padR);
+  let out = "", top = 10;
+  geo = {X, t0, t1, padL, padR, W, H, panels: []};
+  const panel = (sets, h, label, fmt, cap) => {
+    const all = sets.flatMap(s => s.d.y).map(v => cap ? Math.min(v, cap) : v);
+    let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * 0.06; lo = Math.max(lo - pad, cap ? 0 : -Infinity); hi += pad;
+    const Y = v => top + h - ((cap ? Math.min(v, cap) : v) - lo) / (hi - lo) * h;
+    if (cap) label += ` · recortado en ${cap} (abril 2020 superó 300)`;
+    const ticks = 3; for (let i = 0; i <= ticks; i++) {
+      const v = lo + (hi - lo) * i / ticks, y = Y(v);
+      out += `<line x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}" stroke="var(--line)" stroke-width="1"/>`;
+      out += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end" font-size="12" fill="var(--mute)">${esc(fmt(v))}</text>`;
+    }
+    out += `<text x="${padL + 6}" y="${top + 14}" font-size="13" font-weight="500" fill="var(--ink)">${esc(label)}</text>`;
+    for (const s of sets) {
+      const pts = s.d.x.map((x, i) => `${X(parse(x)).toFixed(1)},${Y(s.d.y[i]).toFixed(1)}`).join(" ");
+      out += `<polyline points="${pts}" fill="none" stroke="${s.c}" stroke-width="${s.w}" ${s.dash ? 'stroke-dasharray="4 3"' : ""} stroke-linejoin="round"/>`;
+    }
+    const s0 = sets[0], lx = X(parse(s0.d.x[s0.d.x.length - 1])), ly = Y(s0.d.y[s0.d.y.length - 1]);
+    out += `<circle cx="${lx}" cy="${ly}" r="4.5" fill="var(--hi)" stroke="var(--ink)" stroke-width="1.5"/>`;
+    geo.panels.push({sets, Y, top, h});
+    top += h + gap;
+  };
+  panel([{d: C.wti, c: "var(--c-wti)", w: 1.8, name: "WTI", fmt: v => "$" + n(v, 2)}], hs[0], "WTI · $/barril", v => n(v, 0));
+  panel([{d: C.ovx, c: "var(--c-ovx)", w: 1.6, name: "OVX", fmt: v => n(v, 1)}, {d: C.rv, c: "var(--c-rv)", w: 1.2, name: "Vol. realizada 21 d", fmt: v => n(v, 1)}], hs[1], "OVX vs volatilidad realizada", v => n(v, 0), 120);
+  panel([{d: C.stocks, c: "var(--c-stk)", w: 1.7, name: "Inventarios", fmt: v => n(v, 1) + " M bbl"}, {d: C.avg5, c: "var(--c-avg)", w: 1.3, dash: 1, name: "Media 5 años", fmt: v => n(v, 1) + " M bbl"}], hs[2], "Inventarios · M bbl", v => n(v, 0));
+  out += `<g id="hover" pointer-events="none"></g>`;
+  const yr0 = new Date(t0).getUTCFullYear(), yr1 = new Date(t1).getUTCFullYear();
+  for (let y = yr0 + 1; y <= yr1; y += small ? 3 : 1) {
+    const x = X(Date.UTC(y, 0, 1)); out += `<text x="${x}" y="${H - 4}" text-anchor="middle" font-size="12" fill="var(--mute)">${small ? "'" + String(y).slice(2) : y}</text>`;
+  }
+  svg.innerHTML = out;
+  if (lastT != null) hover(lastT);
+}
+// ---------- Interacción: línea vertical, puntos y etiqueta ----------
+let geo = null, lastT = null;
+for (const s of [C.wti, C.ovx, C.rv, C.stocks, C.avg5]) s.t = s.x.map(parse);
+const tip = $("tip");
+const nearest = (arr, t) => { let lo = 0, hi = arr.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; arr[m] <= t ? lo = m : hi = m; } return Math.abs(arr[lo] - t) <= Math.abs(arr[hi] - t) ? lo : hi; };
+function hover(t) {
+  const g = svg.querySelector("#hover"); if (!g || !geo) return;
+  const i0 = nearest(C.wti.t, t), tt = C.wti.t[i0], x = geo.X(tt);
+  let o = `<line x1="${x}" x2="${x}" y1="10" y2="${geo.H - 22}" stroke="var(--ink)" stroke-opacity=".45" stroke-width="1"/>`;
+  const rows = [];
+  for (const p of geo.panels) for (const s of p.sets) {
+    const i = nearest(s.d.t, tt); if (Math.abs(s.d.t[i] - tt) > 8 * 864e5) continue;
+    const v = s.d.y[i], px = geo.X(s.d.t[i]);
+    o += `<circle cx="${px}" cy="${p.Y(v)}" r="5" fill="${s.c}" stroke="var(--plane)" stroke-width="2"/>`;
+    rows.push(`<div><i style="background:${s.c}"></i>${esc(s.name)}<b>${esc(s.fmt(v))}</b></div>`);
+  }
+  g.innerHTML = o;
+  tip.innerHTML = `<div class="d">Semana del ${esc(fd(C.wti.x[i0]))}</div>` + rows.join("");
+  tip.hidden = false;
+  const tw = tip.offsetWidth, left = x + 14 + tw > geo.W ? x - 14 - tw : x + 14;
+  tip.style.left = Math.max(0, left) + "px";
+}
+function move(e) {
+  if (!geo) return;
+  const r = svg.getBoundingClientRect(), px = e.clientX - r.left;
+  if (px < geo.padL || px > geo.W - geo.padR) return;
+  lastT = geo.t0 + (px - geo.padL) / (geo.W - geo.padL - geo.padR) * (geo.t1 - geo.t0);
+  hover(lastT);
+}
+svg.addEventListener("pointermove", move);
+svg.addEventListener("pointerdown", move);
+svg.addEventListener("pointerleave", e => { if (e.pointerType !== "mouse") return; lastT = null; tip.hidden = true; const g = svg.querySelector("#hover"); if (g) g.innerHTML = ""; });
+// Teclado: flechas para moverse semana a semana
+svg.tabIndex = 0;
+svg.addEventListener("keydown", e => {
+  if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return; e.preventDefault();
+  const i = lastT == null ? C.wti.t.length - 1 : nearest(C.wti.t, lastT) + (e.key === "ArrowRight" ? 1 : -1);
+  lastT = C.wti.t[Math.max(0, Math.min(C.wti.t.length - 1, i))]; hover(lastT);
+});
+const ro = new ResizeObserver(draw); ro.observe(svg);
+}
+</script>
+</body>
+</html>
