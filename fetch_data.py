@@ -58,6 +58,16 @@ def main():
             print(f"OK  {name:13s} {len(content)/1024:8.1f} KB")
         except Exception as e:  # noqa: BLE001
             print(f"ERR {name:13s} {e}")
+    if not (RAW / "wti.csv").exists():
+        # FRED a veces no responde: mismo dato directamente de la EIA (hoja Data 1, fila de cabecera 3)
+        try:
+            x = pd.read_excel(io.BytesIO(get("https://www.eia.gov/dnav/pet/hist_xls/RWTCd.xls")), sheet_name="Data 1", skiprows=2)
+            x.columns = ["observation_date", "DCOILWTICO"]
+            x["observation_date"] = pd.to_datetime(x["observation_date"]).dt.strftime("%Y-%m-%d")
+            x.dropna().to_csv(RAW / "wti.csv", index=False)
+            print(f"OK  wti (EIA, reserva) {len(x)} filas")
+        except Exception as e:  # noqa: BLE001
+            print(f"ERR wti (EIA, reserva) {e}")
     try:
         content = get(EIA_STOCKS)
         (RAW / "crude_stocks.xls").write_bytes(content)
